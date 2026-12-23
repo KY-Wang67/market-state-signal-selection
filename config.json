@@ -34,18 +34,21 @@
     "hmm": {
       "states": 2,
       "features": [
-        "mkt_drawdown_60",
-        "mkt_downside_vol_20",
-        "cs_ret_dispersion_5_ma20"
+        "drawdown_20",
+        "breadth_80",
+        "downside_20",
+        "size_turnover_gap_innovation_20_60",
+        "corr_down_minus_up_60_shift_126",
+        "session_overnight_downside_share_60"
       ],
-      "state_label_column": "mkt_ret_20",
+      "state_label_column": "downside_20",
       "covariance_type": "full",
-      "initializations": 10,
+      "initializations": 50,
       "seed_start": 0,
       "max_iterations": 500
     },
     "signal_selection": {
-      "factors_per_state": 3,
+      "factors_per_state": 5,
       "maximum_abs_training_ic_correlation": 0.85
     },
     "portfolio": {
@@ -69,22 +72,18 @@
         "ch3": null
       },
       "xgboost": {
-        "max_depth": 1,
-        "learning_rate": 0.03,
-        "min_child_weight": 50.0,
-        "n_estimators": 60,
+        "max_depth": 2,
+        "learning_rate": 0.015,
+        "min_child_weight": 76,
+        "n_estimators": 120,
         "subsample": 1.0,
         "colsample_bytree": 1.0,
-        "gamma": 0.0,
+        "gamma": 0,
         "reg_alpha": 0.0,
         "reg_lambda": 1.0,
-        "n_jobs": 12
+        "n_jobs": 1
       },
-      "costs": {
-        "initial_capital": 100000000,
-        "commission_bps": 3.0,
-        "minimum_commission": 5.0
-      }
+      "one_way_cost_bps": 10
     },
     "us_stock": {
       "display_name": "S&P 500",
@@ -96,19 +95,17 @@
       },
       "xgboost": {
         "max_depth": 2,
-        "learning_rate": 0.0075,
-        "min_child_weight": 100.0,
-        "n_estimators": 300,
+        "learning_rate": 0.012,
+        "min_child_weight": 87,
+        "n_estimators": 144,
         "subsample": 1.0,
         "colsample_bytree": 1.0,
-        "gamma": 0.05,
+        "gamma": 0.005,
         "reg_alpha": 0.0,
         "reg_lambda": 1.0,
-        "n_jobs": 12
+        "n_jobs": 1
       },
-      "costs": {
-        "initial_capital": 100000000
-      }
+      "one_way_cost_bps": 5
     }
   }
 }

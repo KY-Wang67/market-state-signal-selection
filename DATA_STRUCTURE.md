@@ -31,17 +31,15 @@ Unique key: `(date, symbol)`
 
 Required columns:
 
-| Column                 | Definition                                                         |
+| Column | Definition |
 | ---------------------- | ------------------------------------------------------------------ |
-| `date`               | Trading date.                                                      |
-| `symbol`             | Stable security identifier stored as text.                         |
-| `raw_close`          | Unadjusted closing price used for trade-value calculations.        |
-| `adj_close`          | Adjusted closing price used for return and predictor construction. |
-| `volume`             | Raw trading volume.                                                |
-| `amount`             | Daily trading value.                                               |
-| `total_market_value` | Total market capitalization.                                       |
-| `float_market_value` | Float market capitalization.                                       |
-| `is_member`          | Point-in-time index membership, encoded as 0 or 1.                 |
+| `date` | Trading date. |
+| `symbol` | Stable security identifier stored as text. |
+| `raw_close` | Unadjusted closing price. |
+| `volume` | Trading volume. |
+| `adj_close` | Adjusted closing price used for return and predictor construction. |
+| `amount` | Daily trading value. |
+| `float_market_value` | Float market capitalization. |
 
 `amount` and `float_market_value` must use a common monetary scale within each
 market. The code uses ratios, so the scale may differ between markets but may
@@ -57,18 +55,30 @@ Unique key: `(signal_date, symbol)`
 
 Required columns:
 
-| Column                                | Definition                                                                                |
+| Column | Definition |
 | ------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `signal_date`                       | Date on which signals are observed after the close.                                       |
-| `execution_date`                    | Next trading-day close used for execution.                                                |
-| `next_execution_date`               | End of the holding interval and next rebalance date.                                      |
-| `symbol`                            | Security identifier matching the daily panel.                                             |
-| `is_member`                         | Point-in-time membership on the signal date.                                              |
-| `forward_return`                    | Total return from the close on`execution_date` to the close on `next_execution_date`. |
-| `alpha101_001` ... `alpha101_101` | Alpha101 signals known at the signal close.                                               |
+| `signal_date` | Date on which signals are observed after the close. |
+| `execution_date` | Next trading-day close used for execution. |
+| `next_execution_date` | End of the holding interval and next rebalance date. |
+| `symbol` | Security identifier matching the daily panel. |
+| `is_member` | Point-in-time membership on the signal date. |
+| `forward_return` | Ranking label from the adjusted close on `execution_date` to that on `next_execution_date`. |
+| `alpha101_001` ... `alpha101_101` | Alpha101 signals known at the signal close. |
 
-The forward return must include distributions, corporate-action effects, and
-delisting or terminal returns where applicable in both markets.
+The realized portfolio return must include distributions, corporate actions and
+delisting or terminal returns where applicable in both markets. Missing ranking
+labels are excluded from model fitting.
+
+By default, the portfolio uses `forward_return`. If realized returns differ, supply
+`holding_return` for all intervals. For US stocks, compound daily total returns
+over `(execution_date, next_execution_date]` including delisting returns. Set the optional `terminal` flag to 1
+when proceeds become cash at the end of an interval. Provide a complete realized
+return for every terminal event. For identifier changes, include the conversion
+in the holding return and supply the mapping below.
+
+Execution requires positive finite raw and adjusted prices and volume.
+Include daily quotes through the last execution date. Blocked purchases stay in
+cash. Frozen positions use the last available adjusted price when a return is missing.
 
 The weekly panel contains the execution schedule, so neither market requires
 a separate trading-calendar or weekly-schedule file.
@@ -81,16 +91,18 @@ Unique key: `date`
 
 Required columns:
 
-| Column                       | Definition                                                     |
+| Column | Definition |
 | ---------------------------- | -------------------------------------------------------------- |
-| `date`                     | Trading date.                                                 |
-| `mkt_drawdown_60`          | Own-market 60-day drawdown.                                    |
-| `mkt_downside_vol_20`      | Own-market 20-day downside volatility.                         |
-| `cs_ret_dispersion_5_ma20` | Twenty-day mean of five-day cross-sectional return dispersion. |
-| `mkt_ret_20`               | Own-market 20-day return used only to label the fitted states. |
+| `date` | Trading date. |
+| `drawdown_20` | Index close divided by its 20-day high, minus one. |
+| `breadth_80` | Fraction of eligible constituents with positive 80-day returns. |
+| `downside_20` | Sample standard deviation of 20 daily index returns with positive returns set to zero. |
+| `size_turnover_gap_innovation_20_60` | Log median turnover of the largest size tercile minus that of the smallest. Subtract the preceding 60-day mean from the latest 20-day mean. |
+| `corr_down_minus_up_60_shift_126` | Mean pairwise stock correlation on down days minus that on up days over 60 days. Subtract the prior 126-day median, divide by the prior interquartile range and clip to [−5, 5]. |
+| `session_overnight_downside_share_60` | Sum of squared negative overnight log returns over 60 days divided by the combined sums for overnight and intraday losses. |
 
-The first three fields enter the HMM. `mkt_ret_20` labels the estimated states
-as higher- and lower-return states; it is not an HMM input.
+Supply complete daily observations from the first training day through the last test day.
+Compute rolling inputs using earlier history. The index and its constituents refer to the local market.
 
 ## 4. Official total-return benchmark
 
@@ -100,9 +112,9 @@ Unique key: `date`
 
 Required columns:
 
-| Column                 | Definition                         |
+| Column | Definition |
 | ---------------------- | ---------------------------------- |
-| `date`               | Trading date.                      |
+| `date` | Trading date. |
 | `total_return_index` | Official total-return index level. |
 
 Use the CSI 300 total-return index for the A-share application and the S&P 500
@@ -118,12 +130,15 @@ Configured default filename: `corporate_actions.csv`
 
 Required columns when supplied:
 
-| Column                 | Definition                        |
+| Column | Definition |
 | ---------------------- | --------------------------------- |
-| `effective_date`     | First date of the new identifier. |
-| `source_symbol`      | Identifier before the event.      |
-| `destination_symbol` | Identifier after the event.       |
+| `effective_date` | First date of the new identifier. |
+| `source_symbol` | Identifier before the event. |
+| `destination_symbol` | Identifier after the event. |
 
+For share conversions, supply `share_ratio` (destination shares per source share).
+If a suspended stock leaves the weekly panel before conversion, this ratio and
+the daily prices determine the return until the next execution date.
 The same structure applies to both markets.
 
 ## Optional risk-factor data

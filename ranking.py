@@ -46,6 +46,9 @@ def build_control_features(
         "adj_close"
     ].shift(120) - 1.0
     data["short_return_5"] = data["adj_close"] / grouped["adj_close"].shift(5) - 1.0
+    for days, feature in [(121, "momentum_120_20"), (6, "short_return_5")]:
+        count = grouped["adj_close"].rolling(days, min_periods=1).count().droplevel(0)
+        data.loc[count < days, feature] = np.nan
     data["volatility_20"] = (
         data.groupby("symbol", sort=False)["daily_return"]
         .rolling(20, min_periods=20)
@@ -97,13 +100,11 @@ def _channels(
             state: selected.loc[selected["state_label"].eq(state)]
             for state in state_labels
         }
-    elif factor_set in {"Global", "Fixed"}:
+    elif factor_set == "Global":
         pooled = selected.loc[selected["factor_set"].eq(factor_set)]
         bundles = {state: pooled for state in state_labels}
     elif factor_set == "Full101":
-        orientation = np.sign(_mean_rank_ic(train, list(ALPHA_COLUMNS))).replace(
-            0.0, 1.0
-        )
+        orientation = np.sign(_mean_rank_ic(train, list(ALPHA_COLUMNS))).fillna(1.0).replace(0.0, 1.0)
         full = pd.DataFrame(
             {"feature": ALPHA_COLUMNS, "orientation": orientation.to_numpy()}
         )
@@ -229,17 +230,13 @@ def rank_stocks(
     weekly = weekly.loc[pd.to_numeric(weekly["is_member"], errors="coerce").eq(1)]
 
     prediction_frames: list[pd.DataFrame] = []
-    factor_sets = ("State", "Global", "Fixed", "Full101")
+    factor_sets = {"State": 1, "Global": 2, "Full101": 4}
     for window_index, window in enumerate(windows.itertuples(index=False)):
         window_id = str(window.window_id)
         probability = probabilities.loc[
             probabilities["window_id"].astype(str).eq(window_id)
         ]
-        state_labels = sorted(
-            column.replace("probability__", "")
-            for column in probability
-            if column.startswith("probability__")
-        )
+        state_labels = ["low_risk", "high_risk"]
         working = weekly.merge(
             probability[["date", *[f"probability__{label}" for label in state_labels]]],
             left_on="signal_date",
@@ -260,7 +257,7 @@ def rank_stocks(
         window_selection = selected_signals.loc[
             selected_signals["window_id"].astype(str).eq(window_id)
         ]
-        for branch, factor_set in enumerate(factor_sets):
+        for factor_set, branch in factor_sets.items():
             relevant = window_selection.loc[
                 window_selection["factor_set"].eq(factor_set)
             ]
@@ -270,7 +267,7 @@ def rank_stocks(
                 test,
                 channels,
                 xgboost_parameters,
-                int(random_seed) + 100 * window_index + branch,
+                int(random_seed) + 10000 * (window_index + 1) + 100 * branch,
             )
             item = test[
                 [
@@ -283,11 +280,11 @@ def rank_stocks(
             ].copy()
             item.insert(0, "window_id", window_id)
             item.insert(1, "strategy", factor_set)
-            item["score"] = score
+            item["score"] = pd.Series(score, index=test.index).groupby(test.signal_date).rank(pct=True)
             prediction_frames.append(item)
 
     scores = pd.concat(prediction_frames, ignore_index=True).sort_values(
-        ["strategy", "signal_date", "score"], ascending=[True, True, False]
+        ["strategy", "signal_date", "score", "symbol"], ascending=[True, True, False, True]
     )
     portfolio = method["portfolio"]
     target_rows: list[dict] = []

@@ -17,18 +17,12 @@ def _filtered_probabilities(model: GaussianHMM, values: np.ndarray) -> np.ndarra
     """Run the forward filter; no future observation enters a probability."""
 
     emission = model._compute_log_likelihood(values)  # hmmlearn emission density
-    log_start = np.log(np.clip(model.startprob_, 1e-300, None))
-    log_transition = np.log(np.clip(model.transmat_, 1e-300, None))
+    prior = model.startprob_
     output = np.empty_like(emission)
-    current = log_start + emission[0]
-    current -= logsumexp(current)
-    output[0] = np.exp(current)
-    for row in range(1, len(values)):
-        current = emission[row] + logsumexp(
-            current[:, None] + log_transition, axis=0
-        )
-        current -= logsumexp(current)
-        output[row] = np.exp(current)
+    for row, density in enumerate(emission):
+        log_p = density + np.log(np.maximum(prior, 1e-300))
+        output[row] = np.exp(log_p - logsumexp(log_p))
+        prior = output[row] @ model.transmat_
     return output
 
 
@@ -52,7 +46,7 @@ def _fit_best_model(
             covariance_type=str(covariance_type),
             n_iter=int(max_iterations),
             random_state=seed,
-            min_covar=1e-6,
+            min_covar=1e-4,
         )
         try:
             model.fit(train_values)
@@ -86,9 +80,9 @@ def estimate_regimes(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Estimate one training-only HMM for every rolling window."""
 
-    observations = normalize_panel(read_table(observations_path))
+    observations = normalize_panel(read_table(observations_path)).sort_values("date")
     features = list(method["features"])
-    label_column = str(method.get("state_label_column", "mkt_ret_20"))
+    label_column = method["state_label_column"]
     require_columns(observations, ("date", label_column, *features), "market_observations")
     if int(method["states"]) != 2:
         raise ValueError("The public implementation supports the paper's two-state HMM")
@@ -101,7 +95,9 @@ def estimate_regimes(
     for window in windows.itertuples(index=False):
         sample = observations.loc[
             observations["date"].between(window.train_start, window.test_end)
-        ].dropna(subset=[*features, label_column]).copy()
+        ].copy()
+        if sample.date.duplicated().any() or not np.isfinite(sample[features]).all().all():
+            raise ValueError("Provide one complete observation per trading day")
         train_mask = sample["date"].between(window.train_start, window.train_end)
         if train_mask.sum() < 20:
             raise RuntimeError(f"{window.window_id}: too few HMM training observations")
@@ -119,20 +115,14 @@ def estimate_regimes(
         )
         probabilities = _filtered_probabilities(model, all_values)
 
-        train_probabilities = probabilities[train_mask.to_numpy()]
-        train_returns = pd.to_numeric(
-            sample.loc[train_mask, label_column], errors="raise"
-        ).to_numpy(dtype=float)
-        state_means = []
-        for state_id in range(model.n_components):
-            weights = train_probabilities[:, state_id]
-            state_means.append(float(np.average(train_returns, weights=weights)))
-        high_state = int(np.argmax(state_means))
-        label_by_state = {
-            state_id: ("high_market_return" if state_id == high_state else "low_market_return")
-            for state_id in range(model.n_components)
-        }
-
+        # Viterbi labels are used only to name states in the training sample.
+        path = model.predict(train_values)
+        risk = sample.loc[train_mask, label_column].to_numpy()
+        if len(np.unique(path)) != 2:
+            raise ValueError("Both states must occur in the training path")
+        state_means = [risk[path == state].mean() for state in (0, 1)]
+        high = int(np.argmax(state_means))
+        label_by_state = {1 - high: "low_risk", high: "high_risk"}
         frame = sample[["date"]].copy()
         for state_id, label in label_by_state.items():
             frame[f"probability__{label}"] = probabilities[:, state_id]
@@ -141,15 +131,12 @@ def estimate_regimes(
                     "window_id": str(window.window_id),
                     "state_id": state_id,
                     "state_label": label,
-                    "training_mean_market_return": state_means[state_id],
+                    "training_mean_downside_volatility": state_means[state_id],
                     "selected_seed": selected_seed,
                 }
             )
-        probability_columns = sorted(
-            column for column in frame if column.startswith("probability__")
-        )
-        frame["state_label"] = frame[probability_columns].idxmax(axis=1).str.replace(
-            "probability__", "", regex=False
+        frame["state_label"] = np.where(
+            frame["probability__high_risk"] > 0.5, "high_risk", "low_risk"
         )
         frame["segment"] = np.select(
             [

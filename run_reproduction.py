@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 from pathlib import Path
 
 from common import (
@@ -77,14 +76,17 @@ def run_market(config: dict, market_name: str, overwrite: bool) -> dict:
     if output.exists():
         if not overwrite:
             raise FileExistsError(f"Output exists: {output}. Use --overwrite to replace it.")
-        shutil.rmtree(output)
-    output.mkdir(parents=True)
+        (output / "risk_adjustment.csv").unlink(missing_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
 
     seed = int(config["random_seed"])
     set_random_seed(seed)
     windows = parse_windows(config)
     daily = read_table(paths["daily_panel"])
     weekly = read_table(paths["weekly_panel"])
+    weekly = weekly.loc[weekly["is_member"].eq(1)].copy()
+    if weekly.duplicated(["signal_date", "symbol"]).any():
+        raise ValueError("Duplicate signal date and symbol")
     market_observations = paths["market_observations"]
     benchmark = read_table(paths["benchmark_total_return"])
 
@@ -115,19 +117,12 @@ def run_market(config: dict, market_name: str, overwrite: bool) -> dict:
 
     action_path = resolve_path(config, market.get("corporate_actions"))
     actions = read_table(action_path) if action_path is not None and action_path.exists() else None
-    if market_name == "a_share":
-        from portfolio_a_share import build_a_share_portfolios
+    from portfolio import build_portfolios
 
-        nav, performance = build_a_share_portfolios(
-            targets, daily, weekly, benchmark, config["method"], market, output, actions
-        )
-    else:
-        from portfolio_us_stock import build_us_stock_portfolios
-
-        nav, performance = build_us_stock_portfolios(
-            targets, daily, weekly, benchmark, config["method"], market, output, actions
-        )
-
+    nav, performance = build_portfolios(
+        targets, daily, weekly, benchmark, config["method"]["portfolio"],
+        market, market_name, output, actions
+    )
     factor_files = {
         model: resolve_path(config, path)
         for model, path in market.get("factor_files", {}).items()
